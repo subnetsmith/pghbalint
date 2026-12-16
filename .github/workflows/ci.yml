@@ -1,0 +1,16 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sh build.sh
+      # GitHub's Ubuntu machines come with PostgreSQL: check our claims against it.
+      - run: sudo systemctl start postgresql && sleep 3 && bash test/real-postgres.sh
