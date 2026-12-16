@@ -7,18 +7,9 @@ import java.util.Arrays;
 /** An IP range: an address and a mask of the same length (4 bytes for IPv4, 16 for IPv6). */
 public record Address(byte[] ip, byte[] mask) {
 
-    /** Reads an IP written in full, or returns null. Never does a DNS lookup. */
+    /** Reads an IP, or returns null. Never does a DNS lookup. */
     static byte[] parseIp(String s) {
-        if (s.matches("\\d{1,3}(\\.\\d{1,3}){3}")) {
-            byte[] out = new byte[4];
-            String[] parts = s.split("\\.");
-            for (int i = 0; i < 4; i++) {
-                int n = Integer.parseInt(parts[i]);
-                if (n > 255) return null;
-                out[i] = (byte) n;
-            }
-            return out;
-        }
+        if (s.matches("\\d+(\\.\\d+){0,3}")) return parseIpv4(s.split("\\."));
         // With a ':' and only these characters Java treats the text as an IPv6 literal, not a host name.
         if (!s.contains(":") || !s.matches("[0-9a-fA-F:.]+")) return null;
         try {
@@ -32,6 +23,28 @@ public record Address(byte[] ip, byte[] mask) {
         } catch (UnknownHostException e) {
             return null;
         }
+    }
+
+    /**
+     * Follows the C library PostgreSQL asks: the last number fills all the bytes that are left, so
+     * "192.168.1" means 192.168.0.1 and not 192.168.1.0. A leading 0 means octal.
+     */
+    private static byte[] parseIpv4(String[] parts) {
+        byte[] out = new byte[4];
+        try {
+            for (int i = 0; i < parts.length; i++) {
+                boolean last = i == parts.length - 1;
+                long n = Long.decode(parts[i]);
+                if (n >= (last ? 1L << (8 * (4 - i)) : 256)) return null;
+                for (int b = last ? 3 : i; b >= i; b--) {
+                    out[b] = (byte) n;
+                    n >>= 8;
+                }
+            }
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        return out;
     }
 
     /** /24 as a mask of the given byte length, or null if the prefix is not valid. */
