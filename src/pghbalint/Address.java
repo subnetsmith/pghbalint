@@ -1,0 +1,82 @@
+package pghbalint;
+
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.util.Arrays;
+
+/** An IP range: an address and a mask of the same length (4 bytes for IPv4, 16 for IPv6). */
+public record Address(byte[] ip, byte[] mask) {
+
+    /** Reads an IP written in full, or returns null. Never does a DNS lookup. */
+    static byte[] parseIp(String s) {
+        if (s.matches("\\d{1,3}(\\.\\d{1,3}){3}")) {
+            byte[] out = new byte[4];
+            String[] parts = s.split("\\.");
+            for (int i = 0; i < 4; i++) {
+                int n = Integer.parseInt(parts[i]);
+                if (n > 255) return null;
+                out[i] = (byte) n;
+            }
+            return out;
+        }
+        // With a ':' and only these characters Java treats the text as an IPv6 literal, not a host name.
+        if (!s.contains(":") || !s.matches("[0-9a-fA-F:.]+")) return null;
+        try {
+            byte[] b = InetAddress.getByName(s).getAddress();
+            if (b.length == 16) return b;
+            // Java turns ::ffff:1.2.3.4 into IPv4; PostgreSQL keeps it IPv6, so put the prefix back.
+            byte[] full = new byte[16];
+            full[10] = full[11] = (byte) 0xff;
+            System.arraycopy(b, 0, full, 12, 4);
+            return full;
+        } catch (UnknownHostException e) {
+            return null;
+        }
+    }
+
+    /** /24 as a mask of the given byte length, or null if the prefix is not valid. */
+    static byte[] prefixMask(String prefix, int bytes) {
+        if (!prefix.matches("\\d{1,3}") || Integer.parseInt(prefix) > bytes * 8) return null;
+        int bits = Integer.parseInt(prefix);
+        byte[] mask = new byte[bytes];
+        for (int i = 0; i < bits; i++) mask[i / 8] |= (byte) (0x80 >> (i % 8));
+        return mask;
+    }
+
+    /** True if every address in other is also in this range. */
+    boolean covers(Address other) {
+        if (ip.length != other.ip.length) return false;
+        for (int i = 0; i < ip.length; i++) {
+            boolean maskIsLooser = (mask[i] & other.mask[i]) == mask[i];
+            if (!maskIsLooser || ((ip[i] ^ other.ip[i]) & mask[i]) != 0) return false;
+        }
+        return true;
+    }
+
+    int prefix() {
+        int bits = 0;
+        for (byte b : mask) bits += Integer.bitCount(b & 0xff);
+        return bits;
+    }
+
+    /** The first address of the range: 192.168.1.50/24 gives 192.168.1.0. */
+    Address network() {
+        byte[] net = ip.clone();
+        for (int i = 0; i < net.length; i++) net[i] &= mask[i];
+        return new Address(net, mask);
+    }
+
+    /** Address bits set outside the mask, which PostgreSQL ignores without a word. */
+    boolean hasHostBits() {
+        return !Arrays.equals(ip, network().ip);
+    }
+
+    @Override
+    public String toString() {
+        try {
+            return InetAddress.getByAddress(ip).getHostAddress() + "/" + prefix();
+        } catch (UnknownHostException e) {
+            throw new IllegalStateException(e); // only for a wrong length, which the parsers rule out
+        }
+    }
+}
