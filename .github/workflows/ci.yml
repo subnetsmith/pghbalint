@@ -12,5 +12,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: sh build.sh
-      # GitHub's Ubuntu machines come with PostgreSQL: check our claims against it.
+      # GitHub's Ubuntu machines come with PostgreSQL. Its own file must be found, and be clean.
+      - run: sudo "$(which java)" -jar pghbalint.jar
+      # Check our claims against the real server.
       - run: sudo systemctl start postgresql && sleep 3 && bash test/real-postgres.sh
