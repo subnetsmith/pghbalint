@@ -31,10 +31,12 @@ public final class HbaFile {
             int first = i;
             StringBuilder joined = new StringBuilder(lines[i]);
             List<Integer> joinedAt = new ArrayList<>();
+            int before = 0; // a backslash left over from the last join does not count again
             // Since PostgreSQL 14 a backslash at the very end of a line joins the next one on.
-            while (joined.length() > 0 && joined.charAt(joined.length() - 1) == '\\' && i + 1 < lines.length) {
+            while (joined.length() > before && joined.charAt(joined.length() - 1) == '\\' && i + 1 < lines.length) {
                 joined.setLength(joined.length() - 1);
-                joinedAt.add(joined.length());
+                before = joined.length();
+                joinedAt.add(before);
                 joined.append(lines[++i]);
             }
 

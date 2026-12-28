@@ -9,8 +9,10 @@ public record Address(byte[] ip, byte[] mask) {
 
     /** Reads an IP, or returns null. Never does a DNS lookup. */
     static byte[] parseIp(String s) {
-        if (s.matches("\\d+(\\.\\d+){0,3}")) return parseIpv4(s.split("\\."));
+        if (s.matches("(0[xX][0-9a-fA-F]+|\\d+)(\\.(0[xX][0-9a-fA-F]+|\\d+)){0,3}")) return parseIpv4(s.split("\\."));
         // With a ':' and only these characters Java treats the text as an IPv6 literal, not a host name.
+        // PostgreSQL does not compare the zone in fe80::1%eth0, so it can go.
+        if (s.contains(":")) s = s.replaceFirst("%.*", "");
         if (!s.contains(":") || !s.matches("[0-9a-fA-F:.]+")) return null;
         try {
             byte[] b = InetAddress.getByName(s).getAddress();
@@ -27,7 +29,7 @@ public record Address(byte[] ip, byte[] mask) {
 
     /**
      * Follows the C library PostgreSQL asks: the last number fills all the bytes that are left, so
-     * "192.168.1" means 192.168.0.1 and not 192.168.1.0. A leading 0 means octal.
+     * "192.168.1" means 192.168.0.1 and not 192.168.1.0. A leading 0 means octal, 0x hex.
      */
     private static byte[] parseIpv4(String[] parts) {
         byte[] out = new byte[4];
@@ -66,10 +68,16 @@ public record Address(byte[] ip, byte[] mask) {
         return true;
     }
 
+    /** How many bits must match: the 24 in /24. */
     int prefix() {
         int bits = 0;
         for (byte b : mask) bits += Integer.bitCount(b & 0xff);
         return bits;
+    }
+
+    /** True for a mask like 0.0.0.255, which no /prefix can describe. PostgreSQL accepts it. */
+    boolean hasOddMask() {
+        return !Arrays.equals(mask, prefixMask(String.valueOf(prefix()), mask.length));
     }
 
     /** The first address of the range: 192.168.1.50/24 gives 192.168.1.0. */
@@ -86,8 +94,12 @@ public record Address(byte[] ip, byte[] mask) {
 
     @Override
     public String toString() {
+        return text(ip) + (hasOddMask() ? " mask " + text(mask) : "/" + prefix());
+    }
+
+    static String text(byte[] address) {
         try {
-            return InetAddress.getByAddress(ip).getHostAddress() + "/" + prefix();
+            return InetAddress.getByAddress(address).getHostAddress();
         } catch (UnknownHostException e) {
             throw new IllegalStateException(e); // only for a wrong length, which the parsers rule out
         }
